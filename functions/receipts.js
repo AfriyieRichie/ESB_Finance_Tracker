@@ -92,13 +92,10 @@ async function read(client, content) {
   throw fail('internal', 'no-result');
 }
 
-export const readReceipt = onCall(
-  { region: 'europe-west2', secrets: [ANTHROPIC_API_KEY], cors: true, timeoutSeconds: 120, memory: '512MiB', maxInstances: 10 },
-  async (request) => {
-    const uid = request.auth?.uid;
-    if (!uid) throw fail('unauthenticated', 'signed-out');
-
-    const { files, today, baseCurrency, currencies, categories } = request.data || {};
+// Checks the request, has the files read and tidies the result. No Firebase here, so it can be
+// run on its own: readFiles(apiKey, { files, today, baseCurrency, currencies, categories }).
+export async function readFiles(apiKey, data, beforeReading = async () => {}) {
+    const { files, today, baseCurrency, currencies, categories } = data || {};
     if (!Array.isArray(files) || !files.length || files.length > MAX_FILES) throw fail('invalid-argument', 'bad-files');
     let bytes = 0;
     for (const f of files) {
@@ -116,7 +113,7 @@ export const readReceipt = onCall(
     const held = (Array.isArray(currencies) ? currencies : []).map(code).filter(c => c && c !== base).slice(0, 10);
     const day  = /^\d{4}-\d{2}-\d{2}$/.test(today || '') ? today : new Date().toISOString().slice(0, 10);
 
-    await countRead(uid);
+    await beforeReading();
 
     const content = [
       ...files.map(f => (f.mediaType === 'application/pdf'
@@ -133,7 +130,7 @@ export const readReceipt = onCall(
 
     let message;
     try {
-      message = await read(new Anthropic({ apiKey: ANTHROPIC_API_KEY.value(), timeout: 100_000, maxRetries: 1 }), content);
+      message = await read(new Anthropic({ apiKey, timeout: 100_000, maxRetries: 1 }), content);
     } catch (err) {
       if (err instanceof HttpsError) throw err;
       if (err instanceof Anthropic.AuthenticationError || err instanceof Anthropic.PermissionDeniedError) {
@@ -167,9 +164,18 @@ export const readReceipt = onCall(
       }];
     }).slice(0, 30);
 
-    logger.info('receipt read', { uid, files: files.length, found: transactions.length, model: message.model,
+    logger.info('receipt read', { files: files.length, found: transactions.length, model: message.model,
       input: message.usage?.input_tokens, output: message.usage?.output_tokens });
     const readable = out.readable && transactions.length > 0;
     return { readable, problem: readable ? null : (out.problem ? String(out.problem).slice(0, 240) : null), transactions: readable ? transactions : [] };
+}
+
+export const readReceipt = onCall(
+  { region: 'europe-west2', secrets: [ANTHROPIC_API_KEY], cors: true, timeoutSeconds: 120, memory: '512MiB', maxInstances: 10 },
+  async (request) => {
+    const uid = request.auth?.uid;
+    if (!uid) throw fail('unauthenticated', 'signed-out');
+    // Invalid requests are turned away before they count against the day's allowance
+    return readFiles(ANTHROPIC_API_KEY.value(), request.data, () => countRead(uid));
   }
 );
