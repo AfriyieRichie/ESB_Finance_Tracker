@@ -32,8 +32,10 @@ const shortDay = (s) => new Date(`${s}T00:00:00`).toLocaleDateString('en-GB', { 
 // Everyday words for a currency, on top of its code and full name. A word shared by several
 // currencies ("pounds", "dollars", "shillings") goes to one the user actually holds.
 const CURRENCY_WORDS = {
-  USD: ['dollar', 'us dollar', '$'], EUR: ['euro', '€'], GBP: ['pound', 'sterling', 'pound sterling', 'quid', '£'],
-  GHS: ['cedi', 'ghana cedi', 'ghc', '₵'], NGN: ['naira', '₦'], KES: ['shilling', 'ksh'], ZAR: ['rand'],
+  USD: ['dollar', 'us dollar', '$', 'usa', 'american'], EUR: ['euro', '€', 'european'],
+  GBP: ['pound', 'sterling', 'pound sterling', 'quid', '£', 'uk', 'british', 'britain', 'england'],
+  GHS: ['cedi', 'ghana cedi', 'ghc', '₵', 'ghana', 'ghanaian'], NGN: ['naira', '₦', 'nigeria', 'nigerian'],
+  KES: ['shilling', 'ksh', 'kenya', 'kenyan'], ZAR: ['rand', 'south africa', 'south african'],
   XOF: ['cfa', 'franc', 'cfa franc'], XAF: ['cfa', 'fcfa', 'franc', 'cfa franc'], EGP: ['pound'], MAD: ['dirham'],
   UGX: ['shilling', 'ush'], TZS: ['shilling', 'tsh'], RWF: ['franc'], ETB: ['birr'],
   CAD: ['dollar'], AUD: ['dollar'], NZD: ['dollar'], CHF: ['franc'],
@@ -113,6 +115,14 @@ const monthOf = (y, m) => {
     name: start.toLocaleDateString('en-GB', { month: 'long', year: 'numeric' }) };
 };
 const monthIndex = (word) => MONTHS.findIndex(m => m.startsWith(word.slice(0, 3)));
+
+const dayCount = (a, b) => Math.round((dateOf(b) - dateOf(a)) / 86400000) + 1;
+// The three calendar months before this one: the default span for an average
+function lastFullMonths(today) {
+  const d = dateOf(today);
+  return { start: monthOf(d.getFullYear(), d.getMonth() - 3).start, end: monthOf(d.getFullYear(), d.getMonth() - 1).end,
+    label: 'over the last three full months' };
+}
 
 export function thisMonth(today) {
   const d = dateOf(today);
@@ -264,6 +274,24 @@ const TERM_STOP = new Set(('my the a an all total altogether so far me i did do 
 const FILLER = new Set(('what whats about and how in for the my of on at is are was were it that this those then also same much many to from me i '
   + 'do did does have has had account accounts total please now show give tell just only with into converted convert but or again so far '
   + 'ok okay one ones them all altogether there').split(' '));
+// A word in a question that is neither everyday filler nor something the rules act on means part
+// of the question went unanswered ("average", "liquid" before it was added). The answer says so,
+// so that a different question is never answered as if it were the one asked.
+const EVERYDAY = new Set(('a an the my our your i me we you it its is are was were be been being am do does did done have has had having will would '
+  + 'can could should shall may might must of in on at to from for with by about as into onto over under up down out off than then that this these '
+  + 'those there here what whats which who whom whose when where why how much many more very just only also and or but so if not no yes please kindly '
+  + 'thanks thank hi hello hey tell show give list display know see check find get got want need like let lets us right now currently actually really '
+  + 'exactly total totals overall altogether combined together all every each any some both whole entire per far across between among within inside '
+  + 'still yet ever again too well ok okay one ones them they their across lot lots bit thing things stuff im ive id whatre hows thats come comes came '
+  + 'stand stands look looks looking doing going gone went goes put sit sits whether able soon next').split(' '));
+const ACTED_ON = new RegExp('^(' + ('balanc cash money account bank momo mobile wallet fund avail liquid illiquid access sav invest asset portfolio bill tbill '
+  + 'treasur fixed deposit susu stock share crypto bitcoin mutual propert land estate equit owe owing debt loan borrow liabilit repa lent lend receivable debtor net worth '
+  + 'networth budget left remain spen expens expenditure outgoing paid pay bought buy cost income earn made make receiv salar wage transaction recent latest '
+  + 'histor activit last bigg larg high top main low small least most rich categor breakdown break rate exchange convert conversion equivalent project business '
+  + 'unit tied locked matur purchas payment gain hand physical hard position financial quick instant easy easily short notice immediate straight away readily '
+  + 'hold held kept sitting stored denominated value valued amount sum term other people someone mine holding accessible lifetime overall '
+  + 'averag avg typical usual normal month week day dail everything summar overview snapshot financ profit return perform grow grew best worst wealth own '
+  + 'contribut surplus deficit shortfall leftover flow due plus including means valuable').split(' ').join('|') + ')');
 const blank = (s, spans) => spans.filter(Boolean).reduce((out, { at, len }) => out.slice(0, at) + ' '.repeat(len) + out.slice(at + len), s);
 function findTerm(q, spans) {
   const m = / (?:on|at|for|from) (.+)$/.exec(blank(q, spans));
@@ -283,28 +311,37 @@ function detectIntent(q, f) {
     && t(/ (savings?|balances?|accounts?|invest\w*|cash|money|deposits?|debts?|loans?|net ?worth|assets?|portfolio|owe) /);
   if (f.currencies.length && t(/ (exchange rates?|rates?|convert|conversion) /) && !t(/ (interest|savings?) rates? /) && !aboutHoldings) return 'fx';
   if (f.amount && !t(/ (spen[dt]|spending|budget|owe|owes|debt|save|saved|earn|earned|receive|received|paid|have|got) /)) return 'fx';
-  if (t(/ net ?worth | am i worth | my worth | total worth | financial position | overall position /)) return 'networth';
+  if (t(/ net ?worth | am i worth | my worth | total worth | financial position | overall position | (summary|overview|snapshot) | my finances | how am i doing /)) return 'networth';
   if (t(/ held for (others|someone|other people) | holding for | not (really )?mine /)) return 'held';
   if (t(/ (liquid|liquidity|illiquid|readily available|immediately available|easily accessible|accessible|short notice|(quick|instant|easy) access|tied up|locked (up|in|away)) /)
     || t(/ can i (access|get|withdraw|raise|lay my hands on|get my hands on) /)) return 'liquid';
   if (t(/ projects? /) || f.projects.some(p => p.whole)) return 'project';
   if (t(/ (budgets?|budgeted) /)) return 'budget';
   if (t(/ (owes? me|owed to me|owing me|am i owed|i am owed|im owed|lent|lend|lending|receivables?|who owes|debtors?) /)) return 'lends';
+  const investing = t(/ (savings?|invest\w*|assets?|portfolio|t ?bills?|treasury|fixed deposits?|susu|stocks?|shares?|crypto\w*|bitcoin|mutual funds?|propert(y|ies)|land) /)
+    || f.assets.length > 0 || !!f.assetType;
+  // How investments have done, or when they mature, is about what's held, not about income
+  if (investing && t(/ (profits?|gains?|gained|returns?|perform\w*|growth|grown|grew|doing|matur\w*) /)) return 'savings';
   if (t(/ where (did|does|has|is) (all )?(of )?my money (go|gone|going|went) /)) return 'top';
   if (t(/ (biggest|largest|highest|most|top|main) /) && t(/ (expenses?|spen[dt]|spending|purchases?|categor\w*|costs?|payments?) /)) return 'top';
   if (f.debts.length && t(/ (paid|repaid|repay|pay|paying) /)) return 'debts';
   if (t(/ (was|got|get|been|being) paid /)) return 'income';
-  if (t(/ (spen[dt]|spending|expenses?|expenditure|outgoings?|paid|pay|bought|costs?) /)) return 'spend';
-  if (t(/ (income|earn|earned|earnings?|made|make|receive|received|inflows?|salary|wages) /)) return 'income';
+  const spending = t(/ (spen[dt]|spending|expenses?|expenditure|outgoings?|paid|pay|bought|costs?) /);
+  const earning  = t(/ (income|earn|earned|earnings?|made|make|receive|received|inflows?|salary|wages) /);
+  // Money in against money out
+  if ((spending && earning) || t(/ (left ?over|surplus|deficit|shortfall|cash ?flow|within my means) /)) return 'cashflow';
+  if (spending) return 'spend';
+  if (earning) return 'income';
   const holding = t(/ (worth|value|valued|balances?|hold|holding|held|have|got) /);
   if (t(/ (did|do|could|can) i (save|invest) | (put|set) aside | savings? rate /)) return 'saved';
   if (t(/ (saved|invested) /)) return f.period && !f.period.all ? 'saved' : 'savings';
   if (t(/ (owe|owing|debts?|loans?|borrowed|borrow|borrowing|liabilit\w*|repaid|repay|repayments?) /)) return 'debts';
   if (t(/ (transactions?|recent|recently|latest|history|activity) | last (thing|purchase|payment|expense) /)) return 'recent';
-  if (t(/ (savings?|invest\w*|assets?|portfolio|t ?bills?|treasury|fixed deposits?|susu|stocks?|shares?|crypto\w*|bitcoin|mutual funds?|propert(y|ies)|land) /)
-    || f.assets.length || f.assetType) {
-    return f.period && !f.period.all && !holding ? 'saved' : 'savings';
-  }
+  // Cash and investments asked about together
+  const cashWords = t(/ (balances?|cash|accounts?|banks?|momo|mobile money|wallets?) /) || f.accounts.length > 0;
+  if (t(/ (everything|altogether|all together|all my money|in all|all i (have|own)|total wealth|combined) /)
+    || (investing && cashWords && !f.assets.length && t(/ (and|plus|with|including) /))) return 'everything';
+  if (investing) return f.period && !f.period.all && !holding ? 'saved' : 'savings';
   if (f.debts.length) return 'debts';
   if (t(/ (balances?|cash|money|accounts?|banks?|momo|mobile money|wallets?|funds|have|got|hold|holding|available|liquid) /)
     || f.accounts.length || f.accountType) return 'cash';
@@ -356,6 +393,11 @@ export function parseQuestion(question, ctx) {
   const understood = [...known, category && where(category.word),
     ...[...f.assets, ...f.debts, ...f.lends].map(m => where(m.by))];
   const leftover = blank(q, understood).trim().split(/\s+/).filter(w => w && !FILLER.has(w) && !FILLER.has(w.replace(/s$/, '')));
+  // Words nothing above made use of (names of matched records and a searched-for payee don't count)
+  const named = new Set([...f.accounts, ...f.assets, ...f.debts, ...f.lends, ...f.projects].flatMap(m => clean(m.item.name).trim().split(' '))
+    .concat(term ? term.split(' ') : [], f.assetType ? clean(f.assetType.label).trim().split(' ') : []));
+  const unused = !intent || intent === 'help' ? [] : [...new Set(blank(q, understood).trim().split(/\s+/)
+    .filter(w => w.length >= 3 && !/\d/.test(w) && !EVERYDAY.has(w) && !ACTED_ON.test(w) && !named.has(w) && !named.has(w.replace(/s$/, ''))))];
 
   return {
     intent, text: q,
@@ -365,10 +407,17 @@ export function parseQuestion(question, ctx) {
     accounts: accounts.map(m => m.item), accountType,
     assets: f.assets.map(m => m.item), assetType: f.assetType,
     debts: f.debts.map(m => m.item), lends: f.lends.map(m => m.item), projects: f.projects.map(m => m.item),
-    category, term, leftover,
+    category, term, leftover, unused,
     flags: {
-      most:  / (most|highest|biggest|largest|richest) /.test(q),
-      least: / (least|lowest|smallest) /.test(q),
+      most:  / (most|highest|biggest|largest|richest|best) /.test(q),
+      least: / (least|lowest|smallest|worst) /.test(q),
+      gain:  / (profits?|gains?|gained|returns?|perform\w*|growth|grown|grew|doing) /.test(q),
+      cost:  / (put in|put into|paid in|paid into|contributed|invested) /.test(q),
+      maturity: / matur\w* /.test(q),
+      // "a month", "weekly", "on average": the unit an average is wanted in
+      per: (/ (?:per|a|each|every) (month|week|day) /.exec(q) || [])[1]
+        || ({ monthly: 'month', weekly: 'week', daily: 'day' })[(/ (monthly|weekly|daily) /.exec(q) || [])[1]]
+        || (/ (average|avg|typical|typically|usual|usually|normally) /.test(q) ? 'month' : null),
       count: / how many /.test(q),
       byCategory: / (categor\w*|where|most on|breakdown|break down) /.test(q),
       savingsAccounts: / savings? accounts? /.test(q),
@@ -546,7 +595,8 @@ function answerSavings(q, ctx) {
   // A bank account the user calls a savings account is savings too
   let savers = named || q.assetType ? [] : accounts.filter(a => !a.heldForOthers && / sav/.test(clean(a.name)));
   if (q.flags.savingsAccounts && savers.length) held = [];
-  if (q.accounts.length) { savers = q.accounts; held = []; }
+  if (q.accounts.length && !q.assetType) { savers = q.accounts; if (!named) held = []; }
+  const sharedName = named && savers.length > 0;
 
   const what = q.assetType ? `${q.assetType.label} holdings` : held.length ? 'savings and investments' : 'savings accounts';
   if (!held.length && !savers.length) {
@@ -558,17 +608,73 @@ function answerSavings(q, ctx) {
       label: a.name, amount: a.currentValue || 0, currency: a.currency, base: a.baseValue || 0, cost: a.costBasis || 0, units: Number(a.units) || 0, asset: a,
       sub: [typeLabel(a.assetType), a.units > 0 ? `${a.units} units` : null, a.status !== 'active' ? 'closed' : null].filter(Boolean).join(' · '),
     })),
-    ...savers.map(a => ({ label: a.name, amount: a.balance || 0, currency: a.currency, base: a.baseBalance || 0, sub: 'Savings account' })),
+    ...savers.map(a => ({ label: a.name, amount: a.balance || 0, currency: a.currency, base: a.baseBalance || 0,
+      sub: / sav/.test(clean(a.name)) ? 'Savings account' : ACCOUNT_TYPE_LABEL[a.type] || 'Account' })),
   ], q, ctx);
   if (r.total === null) return noRate(r.code);
 
   const n = r.items.length;
   const total = `**${fmtCur(r.total, r.code)}**`;
+  const fmt = (v) => fmtCur(v, r.code);
+
+  if (q.flags.maturity && n) {
+    const dated = r.items.filter(i => /^\d{4}-\d{2}-\d{2}$/.test(i.asset?.maturityDate || ''))
+      .sort((a, b) => a.asset.maturityDate.localeCompare(b.asset.maturityDate));
+    if (!dated.length) {
+      return reply(`${n === 1 ? `**${r.items[0].label}** has no` : 'None of these has a'} maturity date recorded. You can add one by editing the investment under Accounts.`,
+        { rows: n > 1 ? moneyRows(r, ctx) : [] });
+    }
+    const wait = (date) => { const d = dayCount(ctx.today, date) - 1; return d > 0 ? `in ${plural(d, 'day')}` : d === 0 ? 'today' : `${plural(-d, 'day')} ago`; };
+    const next = dated.find(i => i.asset.maturityDate >= ctx.today) || dated[dated.length - 1];
+    const past = next.asset.maturityDate < ctx.today;
+    return reply(`**${next.label}** ${past ? 'matured' : 'matures'} on **${fmtDay(next.asset.maturityDate)}** (${wait(next.asset.maturityDate)}), worth ${fmtCur(next.amount, next.currency)} today.`, {
+      rows: dated.length > 1 ? dated.map(i => ({ label: i.label, sub: `${fmtCur(i.amount, i.currency)} · ${wait(i.asset.maturityDate)}`, value: fmtDay(i.asset.maturityDate) })) : [],
+      notes: dated.length < n ? [`${plural(n - dated.length, 'investment')} ${n - dated.length === 1 ? 'has' : 'have'} no maturity date recorded.`] : [],
+      suggestions: ['What are my savings and investments worth?', 'What are my most liquid assets?'],
+    });
+  }
+
+  if ((q.flags.gain || q.flags.cost) && n) {
+    // What was put in, valued the same way as the holding itself
+    const stake = r.items.filter(i => i.cost > 0 && i.amount > 0).map(i => {
+      const value = r.val(i), paid = i.cost * (value / i.amount);
+      return { ...i, value, paid, gain: value - paid };
+    }).sort((a, b) => b.gain - a.gain);
+    if (!stake.length) return reply("I can't tell how these have done, because none of them has an amount put in recorded.", { rows: moneyRows(r, ctx) });
+    const value = sum(stake, i => i.value), paid = sum(stake, i => i.paid), gain = value - paid;
+    const pct = (g, base) => (base > 0 ? ` (${Math.abs(Math.round((g / base) * 1000) / 10)}%)` : '');
+    const moved = (g) => `${fmt(Math.abs(g))} ${g >= 0 ? 'up' : 'down'}`;
+    const subject = stake.length === 1 ? `**${stake[0].label}** is` : `Your ${what} are`;
+    let line;
+    if ((q.flags.most || q.flags.least) && stake.length > 1) {
+      const pick = q.flags.least ? stake[stake.length - 1] : stake[0];
+      line = `**${pick.label}** has done ${q.flags.least ? 'worst' : 'best'}: **${moved(pick.gain)}**${pct(pick.gain, pick.paid)}, worth ${fmt(pick.value)} against the ${fmt(pick.paid)} you put in.`;
+    } else if (q.flags.cost && !q.flags.gain) {
+      line = `You've put **${fmt(paid)}** into ${stake.length === 1 ? `**${stake[0].label}**` : `your ${what}`}, and ${stake.length === 1 ? 'it is' : 'they are'} worth ${fmt(value)} today.`;
+    } else {
+      line = `${subject} **${moved(gain)}**${pct(gain, paid)}: worth ${fmt(value)} against the ${fmt(paid)} you put in.`;
+    }
+    const notes = moneyNotes(r, ctx);
+    if (r.kind === 'mixed' || r.kind === 'convert') notes.push('Amounts in other currencies are converted at today\'s rate, so currency movements are not counted as gains.');
+    if (stake.length < n) notes.push(`${plural(n - stake.length, 'item')} left out because no amount put in is recorded.`);
+    return reply(line, {
+      rows: stake.length > 1 ? stake.slice(0, 8).map(i => ({ label: i.label, sub: `put in ${fmt(i.paid)} · now ${fmt(i.value)}`,
+        value: `${i.gain >= 0 ? '+' : '-'}${fmt(Math.abs(i.gain))}`, tone: i.gain >= 0 ? 'good' : 'bad' })) : [],
+      notes, suggestions: ['What are my savings and investments worth?', 'Which investments mature soon?'],
+    });
+  }
+
   let text;
   const counted = r.items.filter(i => i.units > 0);
   if (r.kind === 'filter' && !n) text = `You don't have any ${what} in ${r.code}.`;
   else if (q.flags.count && counted.length) {
     text = `You hold ${listOf(counted.map(i => `**${i.units} ${i.units === 1 ? 'unit' : 'units'}** of ${i.label}`))}, worth ${r.kind === 'convert' ? 'about ' : ''}${total}${counted.length > 1 ? ' in all' : ''}.`;
+  } else if (sharedName && n > 1) {
+    text = `Everything under that name comes to ${r.kind === 'convert' ? 'about ' : ''}${total}${r.kind === 'mixed' ? `, in ${ctx.baseCurrency} at today's rates` : ''}.`;
+  } else if ((q.flags.most || q.flags.least) && n > 1) {
+    const ranked = [...r.items].sort((a, b) => r.val(b) - r.val(a));
+    const pick = q.flags.least ? ranked[ranked.length - 1] : ranked[0];
+    text = `**${pick.label}** is your ${q.flags.least ? 'smallest' : 'largest'} holding: **${fmtCur(pick.amount, pick.currency)}**.`;
   } else if ((named || q.accounts.length || !held.length) && n === 1) text = `**${r.items[0].label}** ${held.length ? 'is worth' : 'has'} ${r.kind === 'convert' ? 'about ' : ''}${total}.`;
   else if (r.kind === 'filter') text = `You have ${total} in ${what} held in ${r.code}.`;
   else if (r.kind === 'convert') text = `Converted into ${r.code}, your ${what} come to about ${total}.`;
@@ -764,15 +870,16 @@ function answerLiquid(q, ctx) {
 }
 
 const FLOW_WORDS = {
-  expense: { did: 'You spent', none: 'spending', each: 'on', acct: 'from' },
-  income:  { did: 'You received', none: 'income', each: 'from', acct: 'into' },
-  savings: { did: 'You put', none: 'savings', each: 'into', acct: 'from' },
+  expense: { did: 'You spent', usually: 'You spend', none: 'spending', each: 'on', acct: 'from' },
+  income:  { did: 'You received', usually: 'You receive', none: 'income', each: 'from', acct: 'into' },
+  savings: { did: 'You put', usually: 'You put', none: 'savings', each: 'into', acct: 'from' },
 };
 
 function answerFlow(q, ctx, type) {
   const { transactions, accounts, fmtCur } = ctx;
   const w = FLOW_WORDS[type];
-  const period = q.period || thisMonth(ctx.today);
+  const per = q.flags.per;
+  const period = q.period || (per ? lastFullMonths(ctx.today) : thisMonth(ctx.today));
   const inPeriod = transactions.filter(t => t.type === type && t.date >= period.start && t.date <= period.end);
 
   // A named category or payee counts wherever it was recorded; a plain total is personal only,
@@ -802,9 +909,23 @@ function answerFlow(q, ctx, type) {
   }
 
   const total = `**${fmtCur(r.total, r.code)}**`;
-  const text = type === 'savings'
+  let text = type === 'savings'
     ? `${w.did} ${r.kind === 'convert' ? 'about ' : ''}${total}${about || ' into savings and investments'}${inCur} ${period.label}.`
     : `${w.did} ${r.kind === 'convert' ? 'about ' : ''}${total}${about}${inCur} ${period.label}.`;
+  // "a month", "on average": the total spread over the days the period covers so far
+  let spread = null;
+  if (per) {
+    const dates = r.items.map(i => i.t.date).sort();
+    const from = period.all ? dates[0] : period.start;
+    const to = period.end > ctx.today ? ctx.today : period.end;
+    const days = Math.max(1, dayCount(from, to));
+    const wholeMonths = per === 'month' && !period.all && /-01$/.test(from) && to === period.end
+      && dateOf(shift(to, 1)).getDate() === 1;
+    const months = (dateOf(to).getFullYear() - dateOf(from).getFullYear()) * 12 + dateOf(to).getMonth() - dateOf(from).getMonth() + 1;
+    const each = wholeMonths ? r.total / months : r.total / (days / { month: 30.4375, week: 7, day: 1 }[per]);
+    spread = { days };
+    text = `${w.usually} about **${fmtCur(each, r.code)} a ${per}**${type === 'savings' && !about ? ' into savings and investments' : about}${inCur}, averaged ${period.all ? 'over all your records' : period.label}.`;
+  }
 
   // One line per transaction when the question is narrow, per category when it's a broad total
   let rows;
@@ -840,11 +961,62 @@ function answerFlow(q, ctx, type) {
     if (income > 0) notes.push(`That's ${Math.round((saved / income) * 100)}% of your income ${period.label}.`);
   }
   if (projectTotal > 0) notes.push(`Project ${w.none} of ${fmtCur(projectTotal, ctx.baseCurrency)} is kept separate and isn't included.`);
-  if (!q.period) notes.push('I assumed you meant this month.');
+  if (spread) notes.unshift(`That is ${fmtCur(r.total, r.code)} in all over ${plural(spread.days, 'day')}.`);
+  if (!q.period) notes.push(per ? 'With no period given, I used the last three full months.' : 'I assumed you meant this month.');
   const suggestions = type === 'expense'
     ? ['What about last month?', 'What did I spend the most on?', 'How much is left in my budgets?']
     : ['What about last month?', 'And this year?'];
   return reply(alsoIn(text, r, ctx), { rows, notes, suggestions });
+}
+
+// Money in against money out over a period
+function answerCashflow(q, ctx) {
+  const { transactions, fmtCur, baseCurrency } = ctx;
+  const fmt = (v) => fmtCur(v, baseCurrency);
+  const period = q.period || thisMonth(ctx.today);
+  const of = (type) => sum(transactions.filter(t => t.type === type && isPersonal(t) && t.date >= period.start && t.date <= period.end), t => t.baseAmount);
+  const income = of('income'), spent = of('expense'), saved = of('savings');
+  const when = period.label.charAt(0).toUpperCase() + period.label.slice(1);
+  if (!income && !spent) return reply(`I couldn't find any income or spending ${period.label}.`, { suggestions: ['What about last month?', 'And this year?'] });
+  const left = income - spent;
+  const text = left >= 0
+    ? `${when} you received ${fmt(income)} and spent ${fmt(spent)}, so **${fmt(left)}** was left${saved > 0 ? `, and ${fmt(saved)} went into savings and investments` : ''}.`
+    : `${when} you spent **${fmt(-left)} more** than you received: ${fmt(income)} came in and ${fmt(spent)} went out.`;
+  const notes = [];
+  if (income > 0) notes.push(`Spending was ${Math.round((spent / income) * 100)}% of income${saved > 0 ? `, and savings ${Math.round((saved / income) * 100)}%` : ''}.`);
+  if (!q.period) notes.push('I assumed you meant this month.');
+  return reply(text, {
+    rows: [
+      { label: 'Income', value: fmt(income), tone: 'good' },
+      { label: 'Spending', value: `-${fmt(spent)}` },
+      saved > 0 ? { label: 'Saved and invested', value: `-${fmt(saved)}` } : null,
+      { label: 'Left after all of that', value: `${left - saved < 0 ? '-' : ''}${fmt(Math.abs(left - saved))}`, tone: left - saved < 0 ? 'bad' : undefined },
+    ].filter(Boolean),
+    notes, suggestions: ['What about last month?', 'What did I spend the most on?'],
+  });
+}
+
+// Cash and investments together
+function answerEverything(q, ctx) {
+  const { accounts, assets, debts, fmtCur, baseCurrency } = ctx;
+  const items = [
+    ...accounts.filter(a => !a.heldForOthers).map(a => ({ group: 'cash', label: a.name, sub: ACCOUNT_TYPE_LABEL[a.type] || 'Account', amount: a.balance || 0, currency: a.currency, base: a.baseBalance || 0 })),
+    ...assets.filter(a => a.status === 'active' && !a.heldForOthers).map(a => ({ group: 'held', label: a.name,
+      sub: ctx.assetTypes.find(t => t.id === a.assetType)?.label || 'Investment', amount: a.currentValue || 0, currency: a.currency, base: a.baseValue || 0 })),
+  ];
+  if (!items.length) return reply("You haven't added any accounts or investments yet.");
+  const r = tally(items, q, ctx);
+  if (r.total === null) return noRate(r.code);
+  if (!r.items.length) return reply(`You don't hold anything in ${r.code}.`);
+  const part = (group) => fmtCur(sum(r.items.filter(i => i.group === group), r.val), r.code);
+  const split = `${part('cash')} in cash accounts and ${part('held')} in savings and investments`;
+  const total = `**${fmtCur(r.total, r.code)}**`;
+  const text = r.kind === 'filter' ? `You hold ${total} in ${r.code}: ${split}.`
+    : r.kind === 'convert' ? `Converted into ${r.code}, everything you hold comes to about ${total}: ${split}.`
+    : `You hold ${total} in all${r.kind === 'mixed' ? `, in ${baseCurrency} at today's rates` : ''}: ${split}.`;
+  const notes = moneyNotes(r, ctx);
+  if (debts.some(d => d.status !== 'paid' && (d.baseBalance || 0) > 0)) notes.push("Debts aren't taken off here. Ask for your net worth to see what's left after them.");
+  return reply(alsoIn(text, r, ctx), { rows: moneyRows(r, ctx), notes, suggestions: ["What's my net worth?", 'What are my most liquid assets?'] });
 }
 
 function answerTop(q, ctx) {
@@ -1026,7 +1198,7 @@ const answerUnknown = (q, ctx) => reply(
 const ANSWERS = {
   help: answerHelp, cash: answerCash, savings: answerSavings, debts: answerDebts, lends: answerLends,
   networth: answerNetWorth, held: answerHeld, budget: answerBudget, top: answerTop, recent: answerRecent,
-  fx: answerFx, project: answerProject, liquid: answerLiquid,
+  fx: answerFx, project: answerProject, liquid: answerLiquid, cashflow: answerCashflow, everything: answerEverything,
   spend:  (q, ctx) => answerFlow(q, ctx, 'expense'),
   income: (q, ctx) => answerFlow(q, ctx, 'income'),
   saved:  (q, ctx) => answerFlow(q, ctx, 'savings'),
@@ -1040,5 +1212,8 @@ export function answerQuestion(question, ctx, previous = null) {
   const parsed = parseQuestion(question, ctx);
   const query = parsed.intent ? parsed : (previous && followUp(previous, parsed, ctx)) || parsed;
   const out = (ANSWERS[query.intent] || answerUnknown)(query, ctx);
+  if (query === parsed && parsed.unused.length) {
+    out.notes = [`I didn't understand ${listOf(parsed.unused.slice(0, 3).map(w => `"${w}"`))}, so this answer doesn't take it into account.`, ...out.notes];
+  }
   return { ...out, query: query.intent && query.intent !== 'help' ? query : previous };
 }
