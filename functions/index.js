@@ -256,3 +256,6 @@ export const sendPasswordReset = onCall(
     return { ok: true };
   }
 );
+
+// ─── Receipt capture (read by Claude; see receipts.js) ─────────────────────────────────────────
+export { readReceipt } from './receipts.js';

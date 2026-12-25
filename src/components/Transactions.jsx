@@ -1,5 +1,5 @@
 import { useState, useMemo, useRef, useEffect } from 'react';
-import { Search, Calendar, ChevronDown, ClipboardList, TrendingUp, TrendingDown, PiggyBank, ArrowLeftRight, Pencil, HandCoins, Send, Undo2, ArrowDownToLine } from 'lucide-react';
+import { Search, Calendar, ChevronDown, ClipboardList, TrendingUp, TrendingDown, PiggyBank, ArrowLeftRight, Pencil, HandCoins, Send, Undo2, ArrowDownToLine, ScanLine } from 'lucide-react';
 
 const TYPE_ICON  = { income: TrendingUp, expense: TrendingDown, savings: PiggyBank, transfer: ArrowLeftRight, loan: HandCoins, lend: Send, lendrepay: Undo2, assetout: ArrowDownToLine };
 const TYPE_LABEL = { income: 'Income', expense: 'Expense', savings: 'Savings', transfer: 'Transfer', loan: 'Loan received', lend: 'Money lent', lendrepay: 'Repaid to me', assetout: 'Investment withdrawal' };
@@ -18,6 +18,7 @@ import CategoryIcon from './CategoryIcon';
 import CategorySelect from './CategorySelect';
 import { newestFirst } from '../txOrder';
 import { useConfirm } from './Confirm';
+import ReceiptCapture from './ReceiptCapture';
 import { assetUsesUnits } from '../hooks/useFinanceData';
 
 function TransactionModal({ onSave, onUpdate, onClose, accounts, debts, assets, projects = [], addTransfer, budgets, existing }) {
@@ -465,6 +466,7 @@ export default function Transactions({ transactions, addTransaction, updateTrans
   const now = new Date();
   const [showModal, setShowModal]           = useState(false);
   const [editingTx,  setEditingTx]          = useState(null);
+  const [showScan,   setShowScan]           = useState(false);
   const [filterMonth, setFilterMonth]       = useState(`${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}`);
   const [filterCategory, setFilterCategory] = useState('All');
   const [filterType, setFilterType]         = useState('All');
@@ -523,9 +525,14 @@ export default function Transactions({ transactions, addTransaction, updateTrans
     <div className="transactions-page">
       <div className="page-header">
         <h2>Transactions</h2>
-        <button className="btn-pill" onClick={() => setShowModal(true)}>
-          + Add Transaction
-        </button>
+        <div className="page-header-actions">
+          <button className="btn-ghost scan-btn" onClick={() => setShowScan(true)} title="Scan a receipt" aria-label="Scan a receipt">
+            <ScanLine size={14} strokeWidth={1.6} className="ico" /> <span>Scan receipt</span>
+          </button>
+          <button className="btn-pill" onClick={() => setShowModal(true)}>
+            + Add Transaction
+          </button>
+        </div>
       </div>
 
       {/* Filters */}
@@ -640,6 +647,9 @@ export default function Transactions({ transactions, addTransaction, updateTrans
         </div>
       )}
 
+      {showScan && (
+        <ReceiptCapture accounts={accounts} addTransaction={addTransaction} onClose={() => setShowScan(false)} />
+      )}
       {showModal && (
         <TransactionModal
           onSave={addTransaction}
