@@ -285,6 +285,8 @@ function detectIntent(q, f) {
   if (f.amount && !t(/ (spen[dt]|spending|budget|owe|owes|debt|save|saved|earn|earned|receive|received|paid|have|got) /)) return 'fx';
   if (t(/ net ?worth | am i worth | my worth | total worth | financial position | overall position /)) return 'networth';
   if (t(/ held for (others|someone|other people) | holding for | not (really )?mine /)) return 'held';
+  if (t(/ (liquid|liquidity|illiquid|readily available|immediately available|easily accessible|accessible|short notice|(quick|instant|easy) access|tied up|locked (up|in|away)) /)
+    || t(/ can i (access|get|withdraw|raise|lay my hands on|get my hands on) /)) return 'liquid';
   if (t(/ projects? /) || f.projects.some(p => p.whole)) return 'project';
   if (t(/ (budgets?|budgeted) /)) return 'budget';
   if (t(/ (owes? me|owed to me|owing me|am i owed|i am owed|im owed|lent|lend|lending|receivables?|who owes|debtors?) /)) return 'lends';
@@ -707,6 +709,60 @@ function answerHeld(q, ctx) {
     { rows: moneyRows(r, ctx), notes: moneyNotes(r, ctx), suggestions: ['What is my total cash balance?'] });
 }
 
+// How quickly money can be turned into spending money, going by the kind of account or investment
+const LIQUIDITY = [
+  { key: 'now',    label: 'Available now',           what: 'cash, mobile money and bank accounts' },
+  { key: 'days',   label: 'Can be sold within days', what: 'shares, mutual funds and crypto' },
+  { key: 'locked', label: 'Tied up until maturity',  what: 'fixed deposits, treasury bills and susu' },
+  { key: 'slow',   label: 'Slow to sell',            what: 'property and other investments' },
+];
+const ASSET_TIER = { stocks: 'days', mutualfund: 'days', crypto: 'days', fixed: 'locked', tbill: 'locked', susu: 'locked', property: 'slow' };
+
+function answerLiquid(q, ctx) {
+  const { accounts, assets, fmtCur, convert, baseCurrency, missingRates = [] } = ctx;
+  const code = q.currency || baseCurrency;
+  if (convert(1, baseCurrency, code) === null) return noRate(code);
+  const show = (v) => fmtCur(convert(v, baseCurrency, code), code);
+  const held = assets.filter(a => a.status === 'active' && !a.heldForOthers);
+  const items = [
+    ...accounts.filter(a => !a.heldForOthers).map(a => ({ tier: 'now', base: a.baseBalance || 0 })),
+    ...held.map(a => ({ tier: ASSET_TIER[a.assetType] || 'slow', base: a.baseValue || 0 })),
+  ];
+  if (!items.length) return reply("You haven't added any accounts or investments yet, so there is nothing to rank.");
+  const tiers = LIQUIDITY.map(t => {
+    const mine = items.filter(i => i.tier === t.key);
+    return { ...t, count: mine.length, total: sum(mine, i => i.base) };
+  });
+  const [now, days, locked, slow] = tiers;
+  const about = code === baseCurrency ? '' : 'about ';
+
+  let text;
+  if (/ (illiquid|least liquid|tied up|locked (up|in|away)) /.test(q.text)) {
+    const parts = [locked, slow].filter(t => t.count).map(t => `${show(t.total)} in ${t.what}`);
+    text = parts.length
+      ? `**${show(locked.total + slow.total)}** of your money is hard to get at quickly: ${listOf(parts)}.`
+      : 'None of your money is tied up: everything is in accounts or investments you can get at within days.';
+  } else if (/ most liquid | (now|immediately|straight away|today|short notice|instant) /.test(q.text) || !days.count) {
+    text = `Your most liquid money is ${about}**${show(now.total)}**, held in ${now.what} and available straight away.`;
+  } else {
+    text = `Your liquid assets come to ${about}**${show(now.total + days.total)}**: ${show(now.total)} available straight away, and ${show(days.total)} in ${days.what} that can usually be sold within days.`;
+  }
+
+  const notes = [];
+  if (days.count) notes.push('Shares and funds can usually be sold within days, but what you get depends on the price that day.');
+  if (locked.count) notes.push('Fixed deposits and treasury bills are normally locked until they mature, and ending one early can cost you interest.');
+  held.filter(a => ASSET_TIER[a.assetType] === 'locked' && /^\d{4}-\d{2}-\d{2}$/.test(a.maturityDate || '')
+    && a.maturityDate >= ctx.today && a.maturityDate <= shift(ctx.today, 60))
+    .slice(0, 3).forEach(a => notes.push(`${a.name} matures on ${fmtDay(a.maturityDate)}.`));
+  notes.push('This goes by the type each investment has in the app, so an instant-access saver recorded as a fixed deposit counts as tied up.');
+  if (missingRates.length) notes.push(`No exchange rate for ${listOf(missingRates)}, so those amounts are left out.`);
+
+  return reply(text, {
+    rows: tiers.filter(t => t.count).map(t => ({ label: t.label, sub: `${plural(t.count, 'item')} · ${t.what}`, value: show(t.total) })),
+    notes, suggestions: ['What is my total cash balance?', 'What are my shares worth?', 'What are my fixed deposits worth?'],
+  });
+}
+
 const FLOW_WORDS = {
   expense: { did: 'You spent', none: 'spending', each: 'on', acct: 'from' },
   income:  { did: 'You received', none: 'income', each: 'from', acct: 'into' },
@@ -970,7 +1026,7 @@ const answerUnknown = (q, ctx) => reply(
 const ANSWERS = {
   help: answerHelp, cash: answerCash, savings: answerSavings, debts: answerDebts, lends: answerLends,
   networth: answerNetWorth, held: answerHeld, budget: answerBudget, top: answerTop, recent: answerRecent,
-  fx: answerFx, project: answerProject,
+  fx: answerFx, project: answerProject, liquid: answerLiquid,
   spend:  (q, ctx) => answerFlow(q, ctx, 'expense'),
   income: (q, ctx) => answerFlow(q, ctx, 'income'),
   saved:  (q, ctx) => answerFlow(q, ctx, 'savings'),
