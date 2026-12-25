@@ -1,5 +1,5 @@
-import { useState, useEffect, useRef, useMemo } from 'react';
-import { Bell, Settings as SettingsIcon, Lock, MoreVertical, LogOut } from 'lucide-react';
+import { useState, useEffect, useRef, useMemo, useCallback } from 'react';
+import { Bell, Settings as SettingsIcon, Lock, MoreVertical, LogOut, MessageCircle } from 'lucide-react';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { PreferencesProvider, usePreferences } from './contexts/PreferencesContext';
 import Auth from './components/Auth';
@@ -10,6 +10,7 @@ import Reports from './components/Reports';
 import Accounts from './components/Accounts';
 import Settings from './components/Settings';
 import OnboardingWizard from './components/OnboardingWizard';
+import Assistant from './components/Assistant';
 import BrandLogo from './components/BrandLogo';
 import { useFinanceData } from './hooks/useFinanceData';
 import { useInstall } from './pwa';
@@ -32,6 +33,8 @@ const TODAY          = new Date().toISOString().slice(0, 10);
 const NUDGE_KEY      = `nudge-dismissed-${TODAY}`;
 const ONBOARD_SKIP_KEY = 'onboarding-skipped';
 const INSTALL_DISMISS_KEY = 'install-banner-dismissed';
+// In local demo mode ?ask=question opens the Ask panel with that question answered ("|" between several)
+const DEMO_ASK = DEMO ? new URLSearchParams(window.location.search).get('ask') : null;
 
 // ─── PIN Lock Screen ───────────────────────────────────────────────────────
 
@@ -104,6 +107,9 @@ function AppContent() {
   const [showNudge, setShowNudge] = useState(false);
   const [showMobileMenu, setShowMobileMenu] = useState(false);
   const mobileMenuRef = useRef(null);
+  // Ask panel: questions about your own figures, answered on the device
+  const [askOpen, setAskOpen] = useState(!!DEMO_ASK);
+  const closeAsk = useCallback(() => setAskOpen(false), []);
 
   // Close mobile menu when clicking outside
   useEffect(() => {
@@ -334,6 +340,13 @@ function AppContent() {
         <nav className="header-nav desktop-only">{navTabs}</nav>
 
         <div className="header-user">
+          {!loading && !showOnboarding && (
+            <button className={`header-icon-btn ask-btn${askOpen ? ' active' : ''}`} title="Ask about your accounts"
+              aria-label="Ask about your accounts" aria-expanded={askOpen} onClick={() => setAskOpen(v => !v)}>
+              <MessageCircle size={16} strokeWidth={1.6} className={askOpen ? 'ico-accent' : 'ico'} />
+              <span className="ask-btn-label">Ask</span>
+            </button>
+          )}
           <div className="user-avatar" title={currentUser.displayName || currentUser.email}
             onClick={() => setActiveTab('settings')} style={{ cursor: 'pointer' }}>
             {initials}
@@ -473,6 +486,12 @@ function AppContent() {
           </>
         )}
       </main>
+
+      {!loading && !showOnboarding && (
+        <Assistant open={askOpen} onClose={closeAsk} ask={DEMO_ASK}
+          accounts={accounts} assets={assets} debts={debts} lends={lends}
+          transactions={transactions} budgets={budgets} projects={projects} missingRates={missingRates} />
+      )}
     </div>
   );
 }
