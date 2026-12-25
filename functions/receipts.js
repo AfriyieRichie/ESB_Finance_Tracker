@@ -29,13 +29,16 @@ const Receipt = z.object({
     type: z.enum(['expense', 'income']),
     category: z.string(),
     note: z.string().nullable(),
+    split_total: z.number().nullable(),
   })),
 });
 
 const SYSTEM = `You read photos and PDFs of receipts, invoices and payment confirmations (including mobile money and bank transfer messages) for a personal finance app, and return the transactions they record so the app can log them. The user checks what you return before anything is saved, so an honest "I couldn't read this" is more useful than a guess.
 
 What to return for each transaction:
-- One transaction per payment. A shop receipt with many items is one transaction for the total paid (after tax, discounts and tips), not one per item. Return several only when the document records several separate payments, such as a statement, or several receipts in the same photo.
+- Normally one transaction per receipt, for the total paid (after tax, discounts and tips). Never one per item.
+- Split a receipt only when its items clearly belong to different categories in the user's list and the smaller group is a real share of the bill, such as groceries and medicines bought in one shop. Then return one transaction per category: give each part the total of its own items, share any tax, discount or service charge that isn't itemised between the parts in proportion, and make the parts add up exactly to the total paid. Set split_total to that total paid on every part, and name each part after the shop and its group ("Melcom: groceries", "Melcom: medicines"). A few small odd items stay with the main category, and when you are unsure, don't split.
+- Return several unrelated transactions only when the document records several separate payments, such as a statement, or several receipts in the same photo. split_total is null on anything that isn't one part of a split receipt.
 - description: the merchant or payer as a person would write it in their own records ("Shoprite", "ECG prepaid electricity"). Add what was bought only when the name alone wouldn't explain it. Keep it under 60 characters.
 - amount: the total actually paid, as a positive number in the document's own currency. Do not convert it.
 - currency: the ISO 4217 code when the document shows or clearly implies it (a symbol, a country, a bank or mobile network). null when it doesn't; the app then assumes the user's main currency.
@@ -161,8 +164,21 @@ export async function readFiles(apiKey, data, beforeReading = async () => {}) {
         type: t.type,
         category: list.includes(t.category) ? t.category : list[list.length - 1],
         note: t.note ? String(t.note).slice(0, 200) : null,
+        splitTotal: Number(t.split_total) > 0 ? Math.round(Number(t.split_total) * 100) / 100 : null,
       }];
     }).slice(0, 30);
+
+    // The parts of a split receipt must come to what was actually paid. A few pesewas of rounding
+    // go on the largest part; a real difference is put in front of the user.
+    for (const total of new Set(transactions.map(t => t.splitTotal).filter(Boolean))) {
+      const parts = transactions.filter(t => t.splitTotal === total);
+      if (parts.length < 2) { parts[0].splitTotal = null; continue; }
+      const gap = Math.round((total - parts.reduce((sum, t) => sum + t.amount, 0)) * 100) / 100;
+      if (!gap) continue;
+      const largest = parts.reduce((a, b) => (b.amount > a.amount ? b : a));
+      if (Math.abs(gap) <= 0.05) largest.amount = Math.round((largest.amount + gap) * 100) / 100;
+      else parts.forEach(t => { t.note = `These parts don't add up to the receipt total of ${total.toFixed(2)}, so check the amounts.`; });
+    }
 
     logger.info('receipt read', { files: files.length, found: transactions.length, model: message.model,
       input: message.usage?.input_tokens, output: message.usage?.output_tokens });

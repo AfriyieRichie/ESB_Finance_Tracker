@@ -55,7 +55,8 @@ async function prepare(file) {
 const demoResult = (today) => new Promise(resolve => setTimeout(() => resolve({
   readable: true, problem: null,
   transactions: [
-    { description: 'Shoprite Accra Mall', amount: 486.5, currency: 'GHS', date: today, type: 'expense', category: 'Food & Dining', note: null },
+    { description: 'Shoprite: groceries', amount: 402, currency: 'GHS', date: today, type: 'expense', category: 'Food & Dining', note: null, splitTotal: 486.5 },
+    { description: 'Shoprite: medicines', amount: 84.5, currency: 'GHS', date: today, type: 'expense', category: 'Healthcare', note: null, splitTotal: 486.5 },
     { description: 'ECG prepaid electricity', amount: 200, currency: 'GHS', date: null, type: 'expense', category: 'Utilities', note: 'The total was partly covered by a fold, so check it.' },
     { description: 'Boots pharmacy', amount: 12.49, currency: 'GBP', date: today, type: 'expense', category: 'Healthcare', note: null },
   ],
@@ -65,7 +66,8 @@ const demoResult = (today) => new Promise(resolve => setTimeout(() => resolve({
  * Read receipts. `files` are File objects (photos or PDFs); `context` is
  * { today, baseCurrency, currencies, categories: { expense: [names], income: [names] } }.
  * Resolves to { readable, problem, transactions: [{ description, amount, currency, date, type,
- * category, note }] }; amounts are in the receipt's own currency. Rejects with an error whose
+ * category, note, splitTotal }] }; amounts are in the receipt's own currency, and splitTotal is
+ * the receipt's full total when one receipt was split across categories. Rejects with an error whose
  * `reason` receiptProblem() turns into a message.
  */
 export async function readReceipt(files, context) {

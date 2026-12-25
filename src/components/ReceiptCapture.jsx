@@ -49,7 +49,7 @@ export default function ReceiptCapture({ accounts, addTransaction, onClose }) {
           id, include: true, description: t.description, type: t.type, category: t.category, note: t.note,
           date: t.date || today, undated: !t.date,
           accountId: account.id, amount: String(inAccount(t.amount, currency, account) ?? t.amount),
-          receiptAmount: t.amount, receiptCurrency: currency,
+          receiptAmount: t.amount, receiptCurrency: currency, splitTotal: t.splitTotal || null,
         };
       }));
       setStep('review');
@@ -201,6 +201,9 @@ export default function ReceiptCapture({ accounts, addTransaction, onClose }) {
                         {accounts.map(a => <option key={a.id} value={a.id}>{a.name} ({fmtCur(a.balance || 0, a.currency)})</option>)}
                       </select>
                     </div>
+                    {r.splitTotal && (
+                      <p className="receipt-hint">One part of a {fmtCur(r.splitTotal, r.receiptCurrency)} receipt, split by category.</p>
+                    )}
                     {foreign && !noRate && (
                       <p className="receipt-hint">The receipt shows {fmtCur(r.receiptAmount, r.receiptCurrency)}, converted to {account.currency} at today's rate. Change it if your bank charged a different amount.</p>
                     )}
