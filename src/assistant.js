@@ -5,7 +5,7 @@
 // question it can't place gets a list of what it can answer, never a guess.
 
 import { netPosition, isoDate, fmtDay } from './reports';
-import { lendOutstanding, isLendOpen, isLendOverdue } from './lends';
+import { lendOutstanding, lendPrincipalLeft, isLendOpen, isLendOverdue } from './lends';
 import { projectStats, isPersonal } from './projects';
 import { newestFirst } from './txOrder';
 
@@ -291,7 +291,7 @@ const ACTED_ON = new RegExp('^(' + ('balanc cash money account bank momo mobile 
   + 'unit tied locked matur purchas payment gain hand physical hard position financial quick instant easy easily short notice immediate straight away readily '
   + 'hold held kept sitting stored denominated value valued amount sum term other people someone mine holding accessible lifetime overall '
   + 'averag avg typical usual normal month week day dail everything summar overview snapshot financ profit return perform grow grew best worst wealth own '
-  + 'contribut surplus deficit shortfall leftover flow due plus including means valuable').split(' ').join('|') + ')');
+  + 'contribut surplus deficit shortfall leftover flow due plus including means valuable less minus subtract deduct after').split(' ').join('|') + ')');
 const blank = (s, spans) => spans.filter(Boolean).reduce((out, { at, len }) => out.slice(0, at) + ' '.repeat(len) + out.slice(at + len), s);
 function findTerm(q, spans) {
   const m = / (?:on|at|for|from) (.+)$/.exec(blank(q, spans));
@@ -315,6 +315,21 @@ function detectIntent(q, f) {
   if (t(/ held for (others|someone|other people) | holding for | not (really )?mine /)) return 'held';
   if (t(/ (liquid|liquidity|illiquid|readily available|immediately available|easily accessible|accessible|short notice|(quick|instant|easy) access|tied up|locked (up|in|away)) /)
     || t(/ can i (access|get|withdraw|raise|lay my hands on|get my hands on) /)) return 'liquid';
+  // Several kinds of money named in one question ("cash, savings and investments, and money lent")
+  // are added together, not answered for whichever happens to be recognised first
+  const naming = !f.accounts.length && !f.assets.length && !f.debts.length && !f.lends.length;
+  const kinds = {
+    cash: t(/ (cash|banks?|momo|mobile money|wallets?) /) || (t(/ accounts? /) && !t(/ (savings?|investment|deposit) accounts? /)),
+    held: t(/ (savings?|invest\w*|assets?|portfolio|t ?bills?|treasury|fixed deposits?|susu|stocks?|shares?|crypto\w*|bitcoin|mutual funds?|propert(y|ies)) /),
+    lent: t(/ (lent|lend|lending|owed to me|owes? me|owing me|receivables?) /),
+    debts: t(/ (debts?|owe|borrowed|liabilit\w*) /),
+  };
+  const owned = ['cash', 'held', 'lent'].filter(k => kinds[k]);
+  if (naming && owned.length >= 2 && t(/ (and|plus|including|with|across|both|together|&) /)
+    && !t(/ (spen[dt]|spending|paid|pay|bought|earn|earned|received?|income|profits?|gains?|gained|returns?|perform\w*|matur\w*|rates?|budgets?) /)) {
+    f.groups = [...owned, ...(kinds.debts ? ['debts'] : [])];
+    return 'everything';
+  }
   if (t(/ projects? /) || f.projects.some(p => p.whole)) return 'project';
   if (t(/ (budgets?|budgeted) /)) return 'budget';
   if (t(/ (owes? me|owed to me|owing me|am i owed|i am owed|im owed|lent|lend|lending|receivables?|who owes|debtors?) /)) return 'lends';
@@ -407,7 +422,7 @@ export function parseQuestion(question, ctx) {
     accounts: accounts.map(m => m.item), accountType,
     assets: f.assets.map(m => m.item), assetType: f.assetType,
     debts: f.debts.map(m => m.item), lends: f.lends.map(m => m.item), projects: f.projects.map(m => m.item),
-    category, term, leftover, unused,
+    category, term, leftover, unused, groups: f.groups || null,
     flags: {
       most:  / (most|highest|biggest|largest|richest|best) /.test(q),
       least: / (least|lowest|smallest|worst) /.test(q),
@@ -996,27 +1011,59 @@ function answerCashflow(q, ctx) {
   });
 }
 
-// Cash and investments together
+// Several kinds of money added together: cash and investments by default, or the kinds the
+// question lists. Debts, when asked for, come off the total.
+const GROUPS = {
+  cash:  { label: 'Cash accounts',         phrase: (v) => `${v} in cash accounts` },
+  held:  { label: 'Savings & investments', phrase: (v) => `${v} in savings and investments` },
+  lent:  { label: 'Money lent',            phrase: (v) => `${v} lent to others` },
+  debts: { label: 'Debts',                 phrase: (v) => `${v} of debts` },
+};
+
 function answerEverything(q, ctx) {
-  const { accounts, assets, debts, fmtCur, baseCurrency } = ctx;
-  const items = [
-    ...accounts.filter(a => !a.heldForOthers).map(a => ({ group: 'cash', label: a.name, sub: ACCOUNT_TYPE_LABEL[a.type] || 'Account', amount: a.balance || 0, currency: a.currency, base: a.baseBalance || 0 })),
-    ...assets.filter(a => a.status === 'active' && !a.heldForOthers).map(a => ({ group: 'held', label: a.name,
-      sub: ctx.assetTypes.find(t => t.id === a.assetType)?.label || 'Investment', amount: a.currentValue || 0, currency: a.currency, base: a.baseValue || 0 })),
-  ];
-  if (!items.length) return reply("You haven't added any accounts or investments yet.");
-  const r = tally(items, q, ctx);
+  const { accounts, assets, debts, lends, fmtCur, convert, baseCurrency } = ctx;
+  const groups = q.groups?.length ? q.groups : ['cash', 'held'];
+  const openDebts = debts.filter(d => d.status !== 'paid' && (Number(d.currentBalance) || 0) > 0.005);
+  const all = {
+    cash: accounts.filter(a => !a.heldForOthers).map(a => ({ amount: a.balance || 0, currency: a.currency, base: a.baseBalance || 0 })),
+    held: assets.filter(a => a.status === 'active' && !a.heldForOthers).map(a => ({ amount: a.currentValue || 0, currency: a.currency, base: a.baseValue || 0 })),
+    // Unpaid principal, as net worth counts it: interest is income when it arrives
+    lent: lends.filter(isLendOpen).map(l => ({ amount: lendPrincipalLeft(l), currency: l.currency, base: l.baseOwed ?? convert(lendPrincipalLeft(l), l.currency, baseCurrency) ?? 0 })),
+    debts: openDebts.map(d => ({ amount: -(Number(d.currentBalance) || 0), currency: d.currency, base: -(d.baseBalance || 0) })),
+  };
+  const items = groups.flatMap(g => all[g].map(i => ({ ...i, group: g })));
+  if (!items.length) return reply("You haven't recorded anything under those yet.");
+
+  // "...in cedis" on a combined total means shown in cedis, unless the wording says "cedi accounts"
+  const r = tally(items, { ...q, curMode: q.curMode === 'auto' ? 'convert' : q.curMode }, ctx);
   if (r.total === null) return noRate(r.code);
   if (!r.items.length) return reply(`You don't hold anything in ${r.code}.`);
-  const part = (group) => fmtCur(sum(r.items.filter(i => i.group === group), r.val), r.code);
-  const split = `${part('cash')} in cash accounts and ${part('held')} in savings and investments`;
+
+  const of = (g) => sum(r.items.filter(i => i.group === g), r.val);
+  const show = (v) => fmtCur(Math.abs(v), r.code);
+  const present = groups.filter(g => r.items.some(i => i.group === g));
+  const adds = present.filter(g => g !== 'debts').map(g => GROUPS[g].phrase(show(of(g))));
+  const split = `${listOf(adds)}${present.includes('debts') ? `, less ${GROUPS.debts.phrase(show(of('debts')))}` : ''}`;
   const total = `**${fmtCur(r.total, r.code)}**`;
-  const text = r.kind === 'filter' ? `You hold ${total} in ${r.code}: ${split}.`
-    : r.kind === 'convert' ? `Converted into ${r.code}, everything you hold comes to about ${total}: ${split}.`
-    : `You hold ${total} in all${r.kind === 'mixed' ? `, in ${baseCurrency} at today's rates` : ''}: ${split}.`;
+  const text = r.kind === 'filter' ? `Held in ${r.code}, that comes to ${total}: ${split}.`
+    : r.kind === 'convert' && r.code !== baseCurrency ? `In ${r.code}, that comes to about ${total} at today's rates: ${split}.`
+    : `Together that comes to ${total}${r.kind === 'single' ? '' : `, in ${r.code} at today's rates`}: ${split}.`;
+
   const notes = moneyNotes(r, ctx);
-  if (debts.some(d => d.status !== 'paid' && (d.baseBalance || 0) > 0)) notes.push("Debts aren't taken off here. Ask for your net worth to see what's left after them.");
-  return reply(alsoIn(text, r, ctx), { rows: moneyRows(r, ctx), notes, suggestions: ["What's my net worth?", 'What are my most liquid assets?'] });
+  if (r.kind === 'convert') {
+    const native = r.items.filter(i => i.currency === r.code);
+    if (native.length && native.length < r.items.length) {
+      notes.push(`Of this, ${fmtCur(sum(native, i => i.amount), r.code)} is actually held in ${r.code}; the rest is converted.`);
+    }
+  }
+  const missing = groups.filter(g => !present.includes(g));
+  if (missing.length) notes.push(`Nothing is recorded under ${listOf(missing.map(g => GROUPS[g].label.toLowerCase()))}${r.kind === 'filter' ? ` in ${r.code}` : ''}.`);
+  if (!groups.includes('debts') && openDebts.length) notes.push("Debts aren't taken off here. Ask for your net worth to see what's left after them.");
+  return reply(alsoIn(text, r, ctx), {
+    rows: present.map(g => ({ label: GROUPS[g].label, sub: plural(r.items.filter(i => i.group === g).length, 'item'),
+      value: `${g === 'debts' ? '-' : ''}${show(of(g))}`, tone: g === 'debts' ? 'bad' : undefined })),
+    notes, suggestions: ["What's my net worth?", 'What are my most liquid assets?', 'What is my total cash balance?'],
+  });
 }
 
 function answerTop(q, ctx) {
